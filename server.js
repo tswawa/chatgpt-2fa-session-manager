@@ -52,6 +52,19 @@ const S = {
 // 槽位状态：running（改2FA中）→ ready（待回传，倒计时保留浏览器）→ codex（正在回传）→ 关闭后抽新号。
 // 倒计时结束（默认 30 分钟）→ 自动关闭该槽位浏览器并释放槽位。
 const Q = { workers: [] };
+// Windows 登录失败计数接近阈值时暂停抽号，等计数清零后自动继续
+let guardPauseUntil = 0;
+let guardPauseTimer = null;
+function pauseQueueForWindowsGuard(waitMs) {
+  guardPauseUntil = Date.now() + waitMs;
+  if (guardPauseTimer) clearTimeout(guardPauseTimer);
+  guardPauseTimer = setTimeout(() => {
+    guardPauseTimer = null; guardPauseUntil = 0;
+    const q = queueObj();
+    if (q.running && !q.stopRequested) { pushLog('Windows 登录失败计数等待结束，队列继续抽取账号…'); fillQueueSlots(); }
+  }, waitMs + 800);
+  if (guardPauseTimer.unref) guardPauseTimer.unref();
+}
 function queueLimit() {
   return parseInt(store.loadSettings().queueSlots, 10) || 5;
 }
@@ -177,12 +190,13 @@ function queueSummary() {
   return {
     running: !!q.running, stopRequested: !!q.stopRequested,
     limit: queueLimit(), active: Q.workers.length,
+    guardPauseUntil: guardPauseUntil || 0,
     total: items.length,
     pending: cnt.pending, inProgress: cnt.running, waiting: cnt.waiting,
     codex: cnt.codex, consumed: cnt.consumed, failed: cnt.failed, expired: cnt.expired, returned: cnt.returned,
     workers: Q.workers.map((w) => ({ slot: w.slot, email: w.email, status: w.status, error: w.error || '', itemId: w.itemId,
       deadline: w.deadline || 0, remainingMs: w.deadline ? Math.max(0, w.deadline - Date.now()) : 0,
-      url: (() => { try { return w.page ? w.page.url() : ''; } catch { return ''; } })() })),
+      url: (() => { try { const pg = w.page || (w.ctl && w.ctl.page); return pg ? pg.url() : ''; } catch { return ''; } })() })),
     items: items.map((it) => ({
       id: it.id, email: it.email, status: it.status, step: it.step || '', error: it.error || '',
       newSecret: it.newSecret || '', addedAt: it.addedAt || '', slot: it.slot || 0,
@@ -472,6 +486,18 @@ function startQueueWorker(item) {
       persistQueue();
       pushLog('[槽位' + slot + '] ✅ ' + item.email + ' 已完成改 2FA；浏览器保留 ' + store.loadSettings().keepAliveMinutes + ' 分钟，倒计时结束自动关闭');
     } catch (e) {
+      if (e && e.winGuard) {
+        // 不是账号的问题：Windows 失败计数偏高，Chrome 还没启动。把账号放回待执行，等计数消了自动重试。
+        if (w._timer) { clearTimeout(w._timer); w._timer = null; }
+        Q.workers = Q.workers.filter((x) => x !== w);
+        frameCache.delete(String(slot));
+        item.status = 'pending'; item.step = ''; item.error = ''; item.slot = 0; item.deadline = 0;
+        persistQueue();
+        pushLog('[槽位' + slot + '] ⏸ ' + item.email + ' 暂未启动：' + e.message + ' 已放回队列，约 ' +
+          Math.round((e.waitMs || 600000) / 60000) + ' 分钟后自动继续。');
+        pauseQueueForWindowsGuard(e.waitMs || 600000);
+        return;
+      }
       retainWorkerBrowser(w, e);
       w.status = 'error'; w.error = String((e && e.message) || e); w.updatedAt = Date.now();
       item.status = 'failed'; item.step = 'failed'; item.error = w.error; persistQueue();
@@ -489,6 +515,7 @@ function startQueueWorker(item) {
 function fillQueueSlots() {
   const q = queueObj();
   if (!q.running) return;
+  if (Date.now() < guardPauseUntil) return;
   if (!q.stopRequested) {
     const lim = queueLimit();
     let guard = 0;

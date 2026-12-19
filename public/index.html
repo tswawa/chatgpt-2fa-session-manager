@@ -612,7 +612,8 @@ function controls() {
   const queueBlock = q.running ? '队列运行中' : q.active ? '仍有队列槽位占用' : '';
   text('singleHint', blocked || queueBlock || (!hasLogin ? '填写邮箱和密码。修改成功后会退出其他会话。' : !canStart ? '填写当前密钥，或先保存 2FA 网站地址。' : '将替换当前验证器并退出其他会话。'));
   text('siteHint', savedUrl ? '留空将使用已保存的 2FA 网站。' : '无密钥时请先配置取码网站。');
-  text('queueHint', q.running ? (q.stopRequested ? '停止补位中，已开始的任务会继续。' : '待回传和出错的账号仍占用槽位。成功回传后自动补位。') : blocked || (q.active ? '已停止补位。清理记录前需释放占用的槽位。' : q.pending ? `最多并发 ${q.limit} 个槽位，成功回传后自动补位。` : q.waiting ? '有账号在等待回传。' : '添加待执行账号后即可开始。'));
+  const guardPaused = q.guardPauseUntil && q.guardPauseUntil > Date.now();
+  text('queueHint', guardPaused ? ('Windows 登录失败计数偏高，队列已暂停，约 ' + Math.ceil((q.guardPauseUntil - Date.now()) / 60000) + ' 分钟后自动继续。') : q.running ? (q.stopRequested ? '停止补位中，已开始的任务会继续。' : '待回传和出错的账号仍占用槽位。成功回传后自动补位。') : blocked || (q.active ? '已停止补位。清理记录前需释放占用的槽位。' : q.pending ? `最多并发 ${q.limit} 个槽位，成功回传后自动补位。` : q.waiting ? '有账号在等待回传。' : '添加待执行账号后即可开始。'));
   text('codexHint', s.codexBusy ? '回传中，请稍候' : blocked || (!hasPickable() ? '仓库里需要有带密码和 2FA 密钥的账号。' : '仅提交来自可信客户端的链接。'));
   text('exportHint', blocked || queueBlock || (!selected.size ? '请先在仓库选择账号' : !(s.limits && s.limits.exportSlots) ? '' : ('并发 ' + s.limits.exportSlots + ' · 方式 ' + (document.querySelector('input[name="sub2Mode"]:checked') || {}).value)));
   if ($('queueSlotsInfo')) text('queueSlotsInfo', '并发槽位上限：' + q.limit + '（设置里可改）· 每个账号改完 2FA 后浏览器保留 ' + ((s.limits && s.limits.keepAliveMinutes) || 30) + ' 分钟倒计时，到点自动关闭并补位');
