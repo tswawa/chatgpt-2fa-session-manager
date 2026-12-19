@@ -400,7 +400,7 @@ dialog .head { overflow-wrap:anywhere }
     </div>
     <div id="vaultBox" class="tableWrap">
       <table aria-label="本机账号">
-        <thead><tr><th><input type="checkbox" id="selectAll" aria-label="选择全部筛选结果" disabled></th><th>邮箱</th><th>会员</th><th>密码</th><th>2FA 密钥</th><th>修改记录</th><th>导出/回传</th><th>更新时间</th><th>操作</th></tr></thead>
+        <thead><tr><th><input type="checkbox" id="selectAll" aria-label="选择全部筛选结果" disabled></th><th>邮箱</th><th>会员</th><th>密码</th><th>2FA 密钥</th><th>手机</th><th>修改记录</th><th>导出/回传</th><th>更新时间</th><th>操作</th></tr></thead>
         <tbody id="vaultRows"></tbody>
       </table>
       <div class="empty" id="vaultEmpty">正在读取仓库…</div>
@@ -1104,6 +1104,7 @@ function renderVault() {
       <td>${plan}</td>
       <td>${a.password ? '<button class="text quiet" data-vault="password" aria-pressed="false" title="有密码，点击查看">•••••• 显示</button><code class="pw" hidden></code>' : '<span class="tag warn">无密码</span>'}</td>
       <td>${a.secret || a.otpauth ? `<button class="text" data-vault="detail" title="查看密钥和 otpauth 链接">${a.secret ? '有密钥' : '仅链接'} · 查看</button>` : '<span class="tag warn">无密钥</span>'}</td>
+      <td>${a.phoneVerifiedAt ? `<span class="tag ok" title="手机验证通过：${stamp(a.phoneVerifiedAt,true)}">已接码</span>` : '<span class="note">—</span>'}</td>
       <td>${m.changed ? `<span class="tag ok" title="${m.changedAt ? '修改于 '+stamp(m.changedAt,true) : '已有回传记录'}">已改 2FA</span>` : '<span class="note">无修改记录</span>'}</td>
       <td>${quota}</td><td><time>${date[0]}</time><time>${date[1] || ''}</time></td>
       <td><button class="text" data-vault="fill">填入表单</button><button class="text quiet" data-vault="export" title="导出 sub2api">导出</button><button class="text danger" data-vault="delete">删除</button></td></tr>`;

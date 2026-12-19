@@ -615,6 +615,7 @@ function vaultSnapshot() {
       otpauth: a.otpauth || '', createdAt: a.createdAt || '', updatedAt: a.updatedAt || '',
       twofaChangedAt: a.twofaChangedAt || '', quotaUsedAt: a.quotaUsedAt || '',
       planType: a.planType || '', planExpiresAt: a.planExpiresAt || '', planUpdatedAt: a.planUpdatedAt || '',
+      phoneVerifiedAt: a.phoneVerifiedAt || '',
       exportedAt: (store.exportInfo(a.email) || {}).exportedAt || '',
       exportedMode: (store.exportInfo(a.email) || {}).mode || '',
     })),
@@ -653,6 +654,12 @@ function parseSmsLinksInput(v) {
     out.push(t);
   }
   return out;
+}
+
+/** 这次流程真的走过了手机验证（提交短信码后离开了验证码页）→ 记录 phoneVerifiedAt。 */
+function markPhoneVerified(ctl, email) {
+  if (!ctl || !ctl.phoneVerified) return;
+  try { store.addOrUpdate({ email, phoneVerifiedAt: new Date().toISOString() }); } catch {}
 }
 
 async function handleCodex(req, res) {
@@ -719,6 +726,7 @@ async function handleCodex(req, res) {
       }
       S.codexCallback = cb;
       S.steps.codex = 'done';
+      markPhoneVerified(useWorker ? worker.ctl : S.ctl, target.email);
       pushLog('已拿到 Codex 回调链接 ✅（' + target.email + '）');
       const qit = q.items.find((x) => String(x.email).toLowerCase() === String(target.email).toLowerCase());
       if (qit) { qit.status = 'returned'; qit.step = 'returned'; qit.error = ''; persistQueue(); }
@@ -936,6 +944,7 @@ async function handlePhoneVerify(req, res) {
     };
     try {
       await captureCodexOAuth({ email: rec.email, password: rec.password, secret: rec.secret, smsLinks }, ctl, oauthLib);
+      markPhoneVerified(ctl, rec.email);
       S.phoneDoneAt = Date.now();
       pushLog('✅ 手机验证完成：' + rec.email);
     } catch (e) {
@@ -1002,6 +1011,7 @@ async function runExportPool(emails, mode, split, smsLinks) {
           EXPORT.done++; EXPORT.succeeded++;
           EXPORT.results.push({ email: target, ok: true, mode: 'oauth', plan: (acc.credentials || {}).plan_type || '', expiresAt: exp ? new Date(exp * 1000).toISOString() : '', hasRefresh: !!acc.credentials.refresh_token, reusedSlot: w.slot });
           store.markExported(target, { mode: 'oauth' });
+          markPhoneVerified(w.ctl, target);
           successes.push({ email: target, account: acc });
           sub2Event('✓ ' + target + '：OAuth 账号已生成（复用了槽位' + w.slot + '）');
           if (w.item) { w.item.status = 'consumed'; w.item.step = 'consumed'; w.item.error = ''; persistQueue(); }
@@ -1036,6 +1046,7 @@ async function runExportPool(emails, mode, split, smsLinks) {
             if (!exp || exp <= nowSec()) throw new Error('拿到的 accessToken 已过期或没有 exp');
           }
           accountsOut.push(acc);
+          markPhoneVerified(ctl, target);
           try { store.addOrUpdate({ email: target, password: account.password, planType: planInfo.planType, planExpiresAt: planInfo.planExpiresAt }); } catch {}
           EXPORT.done++; EXPORT.succeeded++;
           EXPORT.results.push({ email: target, ok: true, mode, plan: (acc.credentials || {}).plan_type || '', expiresAt: exp ? new Date(exp * 1000).toISOString() : '', hasRefresh: !!acc.credentials.refresh_token });
