@@ -16,6 +16,7 @@ const store = require('./lib/store');
 const sub2apiConv = require('./lib/sub2api');
 const oauthLib = require('./lib/oauth');
 const { parseAccountLines } = require('./lib/parse');
+const { sleep } = require('./lib/util');
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = '127.0.0.1';
