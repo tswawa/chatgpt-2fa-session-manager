@@ -49,6 +49,7 @@ Windows 本地工具。给一个 ChatGPT 账号的邮箱、密码和当前 2FA �
 - 「填入表单」把这一行填回单账号页面
 - 「导出」把账号带到 sub2api 导出页
 - 会员信息在每次登录后自动更新（`/backend-api/subscriptions`），不一定要做导出
+- 「手机」列：这个账号的手机验证通过后显示「已接码」，并记下通过时间（`phoneVerifiedAt`）
 
 ![账号仓库](docs/screenshots/vault.png)
 
