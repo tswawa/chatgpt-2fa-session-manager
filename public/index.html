@@ -339,7 +339,7 @@ dialog .head { overflow-wrap:anywhere }
         <div class="pad stack">
           <div class="field"><label for="quotaPick">回传账号</label><select id="quotaPick" disabled><option>暂无账号</option></select></div>
           <div class="field"><label for="codexLink">Codex 登录链接</label><textarea id="codexLink" rows="3" class="codeInput" spellcheck="false" autocomplete="off" placeholder="粘贴来自 Codex 的登录链接"></textarea></div>
-          <div class="field"><label for="codexSmsLink">接码链接（可选）</label><input id="codexSmsLink" type="url" autocomplete="off" spellcheck="false" placeholder="遇到「验证手机号」时用：粘贴买到的接码链接"><small>遇到「验证手机号」时会自动打开链接、读手机号并填入，收到短信验证码后自动填码继续。</small></div>
+          <div class="field"><label for="codexSmsLink">接码链接（可选，可多条）</label><textarea id="codexSmsLink" rows="2" class="codeInput" autocomplete="off" spellcheck="false" placeholder="多个接码链接，每行一个 https://..."></textarea><small>遇到「验证手机号」时按顺序使用：打开链接 → 读手机号 → 选短信 → 等验证码 → 自动填码。一条用完/超时会换下一条。</small></div>
           <div class="actions"><button class="primary" id="codexBtn" disabled>提交回传</button><span id="codexHint" class="note"></span></div>
         </div>
       </section>
@@ -409,7 +409,7 @@ dialog .head { overflow-wrap:anywhere }
       <div class="spread"><h2>手机验证（接码）</h2><span class="note">不用 Codex 登录链接</span></div>
       <div class="fields">
         <div class="field"><label for="phoneEmail">账号</label><select id="phoneEmail"></select></div>
-        <div class="field"><label for="phoneSmsLink">接码链接（可选）</label><input id="phoneSmsLink" type="url" autocomplete="off" spellcheck="false" placeholder="https://..."></div>
+        <div class="field"><label for="phoneSmsLink">接码链接（可选，可多条）</label><textarea id="phoneSmsLink" rows="2" class="codeInput" autocomplete="off" spellcheck="false" placeholder="多个接码链接，每行一个 https://..."></textarea></div>
       </div>
       <div class="actions"><button class="primary" id="phoneVerifyBtn">开始手机验证</button><span class="note" id="phoneVerifyHint"></span></div>
     </div>
@@ -428,7 +428,7 @@ dialog .head { overflow-wrap:anywhere }
         </fieldset>
         <div class="note" id="exportQuotaInfo">并发上限（设置里可改）：—</div>
         <div class="note">导出会登录所选账号，保留现有 2FA 和会话。生成的 JSON 含访问凭据，请妥善保管。如果账号此刻正好在「待回传」的槽位里，会直接复用那个已登录的浏览器。</div>
-        <div class="field"><label for="exportSmsLink">接码链接（可选）</label><input id="exportSmsLink" type="url" autocomplete="off" spellcheck="false" placeholder="导出时遇到「验证手机号」才需要"><small>Codex OAuth 导出时如果被要求绑定手机号，会自动打开链接读号、收短信验证码。</small></div>
+        <div class="field"><label for="exportSmsLink">接码链接（可选，可多条）</label><textarea id="exportSmsLink" rows="2" class="codeInput" autocomplete="off" spellcheck="false" placeholder="多个接码链接，每行一个 https://..."></textarea><small>Codex OAuth 导出时如果被要求绑定手机号，会按顺序用这些链接接码。</small></div>
         <div class="actions"><button class="primary" id="sub2ExportBtn" disabled>开始导出</button><span class="note" id="exportHint"></span></div>
         <div class="note" role="status" id="sub2Msg"></div><div id="sub2Result"></div>
         <div class="spread" id="exportProgressWrap" hidden><strong id="exportProgress">0 / 0</strong><span class="note" id="exportState"></span></div>
@@ -507,6 +507,7 @@ let available = new Map(), used = new Map(), quotaSignature = '', queueSignature
 let exporting = false, exportBusy = false, eventVersion = 0, statusVersion = 0;
 const emailKey = email => String(email || '').trim().toLowerCase();
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const smsLinkBad = v => String(v || '').split(/\s+/).filter(Boolean).some(u => !/^https?:\/\//i.test(u));
 function stamp(value, seconds = false) {
   if (!value) return '—';
   const d = new Date(value);
@@ -894,7 +895,7 @@ $('codexBtn').onclick = () => {
   const link = $('codexLink').value.trim(), email = $('quotaPick').value;
   const smsLink = $('codexSmsLink').value.trim();
   if (!/^https?:\/\//i.test(link)) return toast('请填写完整的 Codex 登录链接。',true);
-  if (smsLink && !/^https?:\/\//i.test(smsLink)) return toast('接码链接应该以 https:// 开头。',true);
+  if (smsLinkBad(smsLink)) return toast('接码链接应该以 https:// 开头（多个链接每行一个）。',true);
   if (!confirm(`用${email ? ' ' + email : '自动选择的账号'} 做 Codex 回传？请确认链接来自可信客户端。`)) return;
   act('/api/codex',{link,email,smsLink},result => {
     $('codexLink').value = '';
@@ -1179,7 +1180,7 @@ $('phoneVerifyBtn').onclick = () => {
   const email = $('phoneEmail').value;
   const smsLink = $('phoneSmsLink').value.trim();
   if (!email) return toast('先选择一个有密码和 2FA 密钥的账号。', true);
-  if (smsLink && !/^https?:\/\//i.test(smsLink)) return toast('接码链接应该以 https:// 开头。', true);
+  if (smsLinkBad(smsLink)) return toast('接码链接应该以 https:// 开头（多个链接每行一个）。', true);
   if (!confirm(`给 ${email} 做手机验证？会登录这个账号，遇到「添加手机号」时自动接码。`)) return;
   act('/api/phone/verify', { email, smsLink }, r => toast('已开始手机验证 · ' + r.email));
 };
@@ -1314,7 +1315,7 @@ $('sub2ExportBtn').onclick = async () => {
   const split = (document.querySelector('input[name="sub2Split"]:checked') || {}).value === 'split';
   const smsLink = $('exportSmsLink').value.trim();
   if (!emails.length || exporting) return;
-  if (smsLink && !/^https?:\/\//i.test(smsLink)) return message('sub2Msg','接码链接应该以 https:// 开头。',true);
+  if (smsLinkBad(smsLink)) return message('sub2Msg','接码链接应该以 https:// 开头（多个链接每行一个）。',true);
   if (!confirm(`确认使用 ${mode === 'oauth' ? 'Codex OAuth' : 'Web session'} 登录所选 ${emails.length} 个账号并导出？\n${split ? '每个账号单独生成一个 JSON 文件' : '合并为一个 JSON 文件'}；并发上限 ${(state.limits && state.limits.exportSlots) || 5}。\n生成的 JSON 含敏感访问凭据。`)) return;
   exporting = true; exportDoneShown = 0; controls(); eventVersion++; statusVersion++;
   message('sub2Msg','导出任务已提交，后台并发执行中…'); text('sub2Result',''); text('sub2Log','等待导出日志…');

@@ -642,13 +642,25 @@ async function handleVaultDelete(req, res) {
   json(res, 200, { ok });
 }
 
+/** 「接码链接」可以填多条：每行/空白分隔一个 URL。返回 null 表示有不合法的。 */
+function parseSmsLinksInput(v) {
+  const arr = Array.isArray(v) ? v : String(v || '').split(/\s+/);
+  const out = [];
+  for (const part of arr) {
+    const t = String(part || '').trim();
+    if (!t) continue;
+    if (!/^https?:\/\//i.test(t)) return null;
+    out.push(t);
+  }
+  return out;
+}
+
 async function handleCodex(req, res) {
   const b = await readBody(req);
   const link = String(b.link || '').trim();
   const wantEmail = String(b.email || '').trim().toLowerCase();
-  const smsLinkRaw = String(b.smsLink || '').trim();
-  if (smsLinkRaw && !/^https?:\/\//i.test(smsLinkRaw)) return json(res, 400, { error: '接码链接应该以 https:// 开头。' });
-  const smsLink = smsLinkRaw;
+  const smsLinks = parseSmsLinksInput(b.smsLink);
+  if (!smsLinks) return json(res, 400, { error: '接码链接应该以 https:// 开头（多个链接每行一个）。' });
   if (!link) return json(res, 400, { error: '请粘贴 Codex 登录链接。' });
   if (!/^https?:\/\//i.test(link)) return json(res, 400, { error: 'Codex 登录链接应该以 https:// 开头。' });
   if (S.codexBusy) return json(res, 409, { error: '正在处理上一个 Codex 链接，请稍候。' });
@@ -693,12 +705,12 @@ async function handleCodex(req, res) {
       if (useWorker) {
         worker.status = 'codex'; worker.updatedAt = Date.now();
         if (worker.item) { worker.item.status = 'codex'; worker.item.step = 'codex'; persistQueue(); }
-        const creds = { email: target.record.email, password: target.record.password, secret: target.record.secret, newSecret: target.record.secret, smsLink };
+        const creds = { email: target.record.email, password: target.record.password, secret: target.record.secret, newSecret: target.record.secret, smsLinks };
         cb = await runCodexLink(worker.page, link, creds, worker.ctl);
       } else if (useSinglePage) {
-        cb = await runCodexLink(S.page, link, Object.assign({}, S.creds, { smsLink }), S.ctl);
+        cb = await runCodexLink(S.page, link, Object.assign({}, S.creds, { smsLinks }), S.ctl);
       } else {
-        const creds = { email: target.record.email, password: target.record.password, secret: target.record.secret, newSecret: target.record.secret, smsLink };
+        const creds = { email: target.record.email, password: target.record.password, secret: target.record.secret, newSecret: target.record.secret, smsLinks };
         await cleanupBrowser();
         S.ctl = makeCtl();
         const r = await runCodexStandalone(link, creds, S.ctl);
@@ -886,16 +898,15 @@ async function handleSub2Export(req, res) {
 
   const mode = String(b.mode || 'oauth') === 'session' ? 'session' : 'oauth';
   const split = String(b.split || 'one') === 'split';
-  const smsLinkRaw = String(b.smsLink || '').trim();
-  if (smsLinkRaw && !/^https?:\/\//i.test(smsLinkRaw)) return json(res, 400, { error: '接码链接应该以 https:// 开头。' });
-  const smsLink = smsLinkRaw;
+  const smsLinks = parseSmsLinksInput(b.smsLink);
+  if (!smsLinks) return json(res, 400, { error: '接码链接应该以 https:// 开头（多个链接每行一个）。' });
   S.sub2ExportBusy = true;
   SUB2_EVENT.lines = [];
   EXPORT.running = true; EXPORT.mode = mode; EXPORT.total = emails.length; EXPORT.done = 0; EXPORT.succeeded = 0;
   EXPORT.failed = 0; EXPORT.startedAt = Date.now(); EXPORT.finishedAt = 0; EXPORT.file = ''; EXPORT.files = []; EXPORT.results = []; EXPORT.errors = []; EXPORT.active = 0;
   EXPORT.cancel = false;
   sub2Event('开始导出：' + emails.length + ' 个账号；方式=' + (mode === 'oauth' ? 'Codex OAuth（带 refresh_token，可保活）' : 'Web session（无 refresh_token）') + '；并发上限 ' + exportLimit() + '；文件=' + (split ? '每账号单独一个' : '合并为一个'));
-  runExportPool(emails, mode, split, smsLink).catch((e) => { sub2Event('导出任务异常：' + (e && e.message || e)); EXPORT.running = false; S.sub2ExportBusy = false; });
+  runExportPool(emails, mode, split, smsLinks).catch((e) => { sub2Event('导出任务异常：' + (e && e.message || e)); EXPORT.running = false; S.sub2ExportBusy = false; });
   json(res, 200, { ok: true, started: true, total: emails.length, limit: exportLimit(), mode, split });
 }
 
@@ -907,15 +918,15 @@ async function handlePhoneVerify(req, res) {
   const rec = store.find(email);
   if (!rec) return json(res, 409, { error: '账号仓库里没有 ' + email });
   if (!rec.password || !rec.secret) return json(res, 409, { error: '这个账号没有密码或 2FA 密钥，没法登录。' });
-  const smsLink = String(b.smsLink || '').trim();
-  if (smsLink && !/^https?:\/\//i.test(smsLink)) return json(res, 400, { error: '接码链接应该以 https:// 开头。' });
+  const smsLinks = parseSmsLinksInput(b.smsLink);
+  if (!smsLinks) return json(res, 400, { error: '接码链接应该以 https:// 开头（多个链接每行一个）。' });
   if (S.phoneBusy) return json(res, 409, { error: '正在做手机验证，请稍候。' });
   if (S.phase === 'phase1' || S.phase === 'codex' || queueRunning() || S.sub2ExportBusy || S.codexBusy) {
     return json(res, 409, { error: '有任务在运行，请等它结束再做手机验证。' });
   }
 
   S.phoneBusy = true; S.phoneEmail = rec.email; S.phoneError = ''; S.phoneDoneAt = 0;
-  pushLog('开始手机验证：' + rec.email + (smsLink ? '（已填接码链接）' : '（没填接码链接，遇到手机验证会报错）') + '…');
+  pushLog('开始手机验证：' + rec.email + (smsLinks.length ? '（已填 ' + smsLinks.length + ' 条接码链接）' : '（没填接码链接，遇到手机验证会报错）') + '…');
   (async () => {
     const ctl = {
       attempts: new Map(),
@@ -924,7 +935,7 @@ async function handlePhoneVerify(req, res) {
       step: () => {},
     };
     try {
-      await captureCodexOAuth({ email: rec.email, password: rec.password, secret: rec.secret, smsLink }, ctl, oauthLib);
+      await captureCodexOAuth({ email: rec.email, password: rec.password, secret: rec.secret, smsLinks }, ctl, oauthLib);
       S.phoneDoneAt = Date.now();
       pushLog('✅ 手机验证完成：' + rec.email);
     } catch (e) {
@@ -937,7 +948,8 @@ async function handlePhoneVerify(req, res) {
   json(res, 200, { ok: true, email: rec.email });
 }
 
-async function runExportPool(emails, mode, split, smsLink) {
+async function runExportPool(emails, mode, split, smsLinks) {
+  const smsPool = { links: smsLinks || [], next: 0 };
   const limit = exportLimit();
   const nowSec = () => Math.floor(Date.now() / 1000);
   const queue = emails.slice();
@@ -981,7 +993,7 @@ async function runExportPool(emails, mode, split, smsLink) {
         try {
           sub2Event('▶ ' + target + '：复用槽位' + w.slot + ' 已登录的浏览器做 Codex OAuth 授权…');
           w.status = 'exporting'; w.updatedAt = Date.now();
-          const tk = (await runCodexOAuthOnPage(w.page, w.ctl, oauthLib, { email: target, smsLink })).tokens || {};
+          const tk = (await runCodexOAuthOnPage(w.page, w.ctl, oauthLib, { email: target, smsLinks, smsPool })).tokens || {};
           const acc = sub2apiConv.buildSub2apiAccountFromOAuth(tk, { name: target, email: target });
           accountsOut.push(acc);
           const planInfo = sub2apiConv.planInfoFromTokens(tk);
@@ -1009,7 +1021,7 @@ async function runExportPool(emails, mode, split, smsLink) {
           let acc, planInfo, exp = 0;
           if (mode === 'oauth') {
             sub2Event('▶ ' + target + '：Codex OAuth 授权（第 ' + attempt + ' 次）…');
-            const r = await captureCodexOAuth({ email: target, password: account.password, secret: account.secret, smsLink }, ctl, oauthLib);
+            const r = await captureCodexOAuth({ email: target, password: account.password, secret: account.secret, smsLinks, smsPool }, ctl, oauthLib);
             const tk = r.tokens || {};
             acc = sub2apiConv.buildSub2apiAccountFromOAuth(tk, { name: target, email: target });
             planInfo = sub2apiConv.planInfoFromTokens(tk);
