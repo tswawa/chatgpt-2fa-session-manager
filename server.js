@@ -641,6 +641,9 @@ async function handleCodex(req, res) {
   const b = await readBody(req);
   const link = String(b.link || '').trim();
   const wantEmail = String(b.email || '').trim().toLowerCase();
+  const smsLinkRaw = String(b.smsLink || '').trim();
+  if (smsLinkRaw && !/^https?:\/\//i.test(smsLinkRaw)) return json(res, 400, { error: '接码链接应该以 https:// 开头。' });
+  const smsLink = smsLinkRaw;
   if (!link) return json(res, 400, { error: '请粘贴 Codex 登录链接。' });
   if (!/^https?:\/\//i.test(link)) return json(res, 400, { error: 'Codex 登录链接应该以 https:// 开头。' });
   if (S.codexBusy) return json(res, 409, { error: '正在处理上一个 Codex 链接，请稍候。' });
@@ -685,12 +688,12 @@ async function handleCodex(req, res) {
       if (useWorker) {
         worker.status = 'codex'; worker.updatedAt = Date.now();
         if (worker.item) { worker.item.status = 'codex'; worker.item.step = 'codex'; persistQueue(); }
-        const creds = { email: target.record.email, password: target.record.password, secret: target.record.secret, newSecret: target.record.secret };
+        const creds = { email: target.record.email, password: target.record.password, secret: target.record.secret, newSecret: target.record.secret, smsLink };
         cb = await runCodexLink(worker.page, link, creds, worker.ctl);
       } else if (useSinglePage) {
-        cb = await runCodexLink(S.page, link, S.creds, S.ctl);
+        cb = await runCodexLink(S.page, link, Object.assign({}, S.creds, { smsLink }), S.ctl);
       } else {
-        const creds = { email: target.record.email, password: target.record.password, secret: target.record.secret, newSecret: target.record.secret };
+        const creds = { email: target.record.email, password: target.record.password, secret: target.record.secret, newSecret: target.record.secret, smsLink };
         await cleanupBrowser();
         S.ctl = makeCtl();
         const r = await runCodexStandalone(link, creds, S.ctl);
@@ -878,17 +881,20 @@ async function handleSub2Export(req, res) {
 
   const mode = String(b.mode || 'oauth') === 'session' ? 'session' : 'oauth';
   const split = String(b.split || 'one') === 'split';
+  const smsLinkRaw = String(b.smsLink || '').trim();
+  if (smsLinkRaw && !/^https?:\/\//i.test(smsLinkRaw)) return json(res, 400, { error: '接码链接应该以 https:// 开头。' });
+  const smsLink = smsLinkRaw;
   S.sub2ExportBusy = true;
   SUB2_EVENT.lines = [];
   EXPORT.running = true; EXPORT.mode = mode; EXPORT.total = emails.length; EXPORT.done = 0; EXPORT.succeeded = 0;
   EXPORT.failed = 0; EXPORT.startedAt = Date.now(); EXPORT.finishedAt = 0; EXPORT.file = ''; EXPORT.files = []; EXPORT.results = []; EXPORT.errors = []; EXPORT.active = 0;
   EXPORT.cancel = false;
   sub2Event('开始导出：' + emails.length + ' 个账号；方式=' + (mode === 'oauth' ? 'Codex OAuth（带 refresh_token，可保活）' : 'Web session（无 refresh_token）') + '；并发上限 ' + exportLimit() + '；文件=' + (split ? '每账号单独一个' : '合并为一个'));
-  runExportPool(emails, mode, split).catch((e) => { sub2Event('导出任务异常：' + (e && e.message || e)); EXPORT.running = false; S.sub2ExportBusy = false; });
+  runExportPool(emails, mode, split, smsLink).catch((e) => { sub2Event('导出任务异常：' + (e && e.message || e)); EXPORT.running = false; S.sub2ExportBusy = false; });
   json(res, 200, { ok: true, started: true, total: emails.length, limit: exportLimit(), mode, split });
 }
 
-async function runExportPool(emails, mode, split) {
+async function runExportPool(emails, mode, split, smsLink) {
   const limit = exportLimit();
   const nowSec = () => Math.floor(Date.now() / 1000);
   const queue = emails.slice();
@@ -932,7 +938,7 @@ async function runExportPool(emails, mode, split) {
         try {
           sub2Event('▶ ' + target + '：复用槽位' + w.slot + ' 已登录的浏览器做 Codex OAuth 授权…');
           w.status = 'exporting'; w.updatedAt = Date.now();
-          const tk = (await runCodexOAuthOnPage(w.page, w.ctl, oauthLib, { email: target })).tokens || {};
+          const tk = (await runCodexOAuthOnPage(w.page, w.ctl, oauthLib, { email: target, smsLink })).tokens || {};
           const acc = sub2apiConv.buildSub2apiAccountFromOAuth(tk, { name: target, email: target });
           accountsOut.push(acc);
           const planInfo = sub2apiConv.planInfoFromTokens(tk);
@@ -960,7 +966,7 @@ async function runExportPool(emails, mode, split) {
           let acc, planInfo, exp = 0;
           if (mode === 'oauth') {
             sub2Event('▶ ' + target + '：Codex OAuth 授权（第 ' + attempt + ' 次）…');
-            const r = await captureCodexOAuth({ email: target, password: account.password, secret: account.secret }, ctl, oauthLib);
+            const r = await captureCodexOAuth({ email: target, password: account.password, secret: account.secret, smsLink }, ctl, oauthLib);
             const tk = r.tokens || {};
             acc = sub2apiConv.buildSub2apiAccountFromOAuth(tk, { name: target, email: target });
             planInfo = sub2apiConv.planInfoFromTokens(tk);
