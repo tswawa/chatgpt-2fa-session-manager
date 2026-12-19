@@ -45,6 +45,10 @@ const S = {
   currentItem: null,
   codexBusy: false,
   sub2ExportBusy: false,
+  phoneBusy: false,
+  phoneEmail: '',
+  phoneError: '',
+  phoneDoneAt: 0,
   deadline: 0, // 单账号「待回传」倒计时截止时间（ms）
 };
 
@@ -214,6 +218,7 @@ function snapshot() {
     codexCallback: S.codexCallback, error: S.error, startedAt: S.startedAt,
     codexBusy: !!S.codexBusy,
     sub2ExportBusy: !!S.sub2ExportBusy,
+    phoneVerify: { busy: !!S.phoneBusy, email: S.phoneEmail || '', error: S.phoneError || '', doneAt: S.phoneDoneAt || 0 },
     browserOpen: browserIsOpen(),
     url: (() => { try { return S.page ? S.page.url() : ''; } catch { return ''; } })(),
     queue: queueSummary(),
@@ -894,6 +899,44 @@ async function handleSub2Export(req, res) {
   json(res, 200, { ok: true, started: true, total: emails.length, limit: exportLimit(), mode, split });
 }
 
+/** 独立「手机验证」：不贴 Codex 登录链接，自己走一遍 OAuth 授权触发 add-phone，接码通过就结束。 */
+async function handlePhoneVerify(req, res) {
+  const b = await readBody(req);
+  const email = String(b.email || '').trim();
+  if (!email) return json(res, 400, { error: '请先选择要验证的账号。' });
+  const rec = store.find(email);
+  if (!rec) return json(res, 409, { error: '账号仓库里没有 ' + email });
+  if (!rec.password || !rec.secret) return json(res, 409, { error: '这个账号没有密码或 2FA 密钥，没法登录。' });
+  const smsLink = String(b.smsLink || '').trim();
+  if (smsLink && !/^https?:\/\//i.test(smsLink)) return json(res, 400, { error: '接码链接应该以 https:// 开头。' });
+  if (S.phoneBusy) return json(res, 409, { error: '正在做手机验证，请稍候。' });
+  if (S.phase === 'phase1' || S.phase === 'codex' || queueRunning() || S.sub2ExportBusy || S.codexBusy) {
+    return json(res, 409, { error: '有任务在运行，请等它结束再做手机验证。' });
+  }
+
+  S.phoneBusy = true; S.phoneEmail = rec.email; S.phoneError = ''; S.phoneDoneAt = 0;
+  pushLog('开始手机验证：' + rec.email + (smsLink ? '（已填接码链接）' : '（没填接码链接，遇到手机验证会报错）') + '…');
+  (async () => {
+    const ctl = {
+      attempts: new Map(),
+      codeProvider: { getCode: async () => await totp.freshCode(rec.secret) },
+      log: (m) => pushLog('[手机验证] ' + m),
+      step: () => {},
+    };
+    try {
+      await captureCodexOAuth({ email: rec.email, password: rec.password, secret: rec.secret, smsLink }, ctl, oauthLib);
+      S.phoneDoneAt = Date.now();
+      pushLog('✅ 手机验证完成：' + rec.email);
+    } catch (e) {
+      S.phoneError = String((e && e.message) || e).slice(0, 300);
+      pushLog('[手机验证] ❌ ' + rec.email + '：' + S.phoneError.split('\n')[0]);
+    } finally {
+      S.phoneBusy = false;
+    }
+  })();
+  json(res, 200, { ok: true, email: rec.email });
+}
+
 async function runExportPool(emails, mode, split, smsLink) {
   const limit = exportLimit();
   const nowSec = () => Math.floor(Date.now() / 1000);
@@ -1194,6 +1237,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && u.pathname === '/api/sub2api/events') return await handleSub2Events(req, res, u);
     if (req.method === 'GET' && u.pathname === '/api/sub2api/download') return await handleSub2Download(req, res, u);
     if (req.method === 'POST' && u.pathname === '/api/sub2api/clear') return await handleSub2ClearFile(req, res, u);
+    if (req.method === 'POST' && u.pathname === '/api/phone/verify') return await handlePhoneVerify(req, res);
     if (req.method === 'GET' && u.pathname === '/api/settings') return json(res, 200, settingsSnapshot());
     if (req.method === 'POST' && u.pathname === '/api/settings') return await handleSettingsSave(req, res);
     if (req.method === 'GET' && u.pathname === '/api/preview-totp') {

@@ -405,6 +405,14 @@ dialog .head { overflow-wrap:anywhere }
       </table>
       <div class="empty" id="vaultEmpty">正在读取仓库…</div>
     </div>
+    <div class="pad stack" id="phoneCard" style="border-top:1px solid var(--line)">
+      <div class="spread"><h2>手机验证（接码）</h2><span class="note">不用 Codex 登录链接</span></div>
+      <div class="fields">
+        <div class="field"><label for="phoneEmail">账号</label><select id="phoneEmail"></select></div>
+        <div class="field"><label for="phoneSmsLink">接码链接（可选）</label><input id="phoneSmsLink" type="url" autocomplete="off" spellcheck="false" placeholder="https://..."></div>
+      </div>
+      <div class="actions"><button class="primary" id="phoneVerifyBtn">开始手机验证</button><span class="note" id="phoneVerifyHint"></span></div>
+    </div>
     <div class="foot spread"><span id="vaultHint">本机文件 data/accounts.json</span><span>切换页面后自动隐藏密码</span></div>
   </section>
   <div data-page="export" id="exportLayout" hidden>
@@ -494,6 +502,7 @@ let online = false, view = 'single', firstState = true, command = '', savingSite
 let savedUrl = '', toastTimer = 0, pollTimer = 0, pollVersion = 0;
 let accounts = [], vaultReady = false, vaultError = '', vaultVersion = 0;
 let rows = [], selected = new Set(), deleteTargets = [], deleting = false, passwordTimer = 0;
+let phoneOptionsSig = '';
 let available = new Map(), used = new Map(), quotaSignature = '', queueSignature = '';
 let exporting = false, exportBusy = false, eventVersion = 0, statusVersion = 0;
 const emailKey = email => String(email || '').trim().toLowerCase();
@@ -623,6 +632,9 @@ function controls() {
   text('startBtn', command === '/api/start' ? '提交中…' : '开始修改 2FA');
   text('codexBtn', s.codexBusy || command === '/api/codex' ? '回传中…' : '提交回传');
   text('sub2ExportBtn', sub ? '导出中…' : '开始导出');
+  const pv = s.phoneVerify || {};
+  text('phoneVerifyHint', pv.busy ? ('正在验证 ' + (pv.email || '') + '…') : pv.error ? ('上次失败：' + pv.error.slice(0, 160)) : pv.doneAt ? ('上次成功：' + (pv.email || '') + ' · ' + stamp(pv.doneAt, true)) : '');
+  $('phoneVerifyBtn').disabled = !!(pv.busy || blocksStart || $('phoneEmail').disabled || !$('phoneEmail').value);
 }
 function renderHeader() {
   const s = state, q = s.queue;
@@ -1096,6 +1108,17 @@ function renderVault() {
       <td><button class="text" data-vault="fill">填入表单</button><button class="text quiet" data-vault="export" title="导出 sub2api">导出</button><button class="text danger" data-vault="delete">删除</button></td></tr>`;
   }).join('');
   renderSelection();
+  renderPhoneOptions();
+}
+function renderPhoneOptions() {
+  const sel = $('phoneEmail'); if (!sel) return;
+  const list = accounts.filter(a => a.password && a.secret);
+  const sig = list.map(a => emailKey(a.email)).join('|');
+  if (sig === phoneOptionsSig) return;
+  phoneOptionsSig = sig;
+  const cur = sel.value;
+  sel.innerHTML = list.length ? list.map(a => `<option value="${esc(a.email)}">${esc(a.email)}</option>`).join('') : '<option value="">没有可验证的账号（需要密码 + 2FA 密钥）</option>';
+  if (cur && list.some(a => a.email === cur)) sel.value = cur;
 }
 function renderSelection() {
   const count = rows.filter(a => selected.has(emailKey(a.email))).length;
@@ -1151,6 +1174,14 @@ $('vaultRows').onclick = e => {
     case 'export': selected = new Set([emailKey(a.email)]); renderVault(); navigate('export'); break;
     case 'delete': askDelete([a]); break;
   }
+};
+$('phoneVerifyBtn').onclick = () => {
+  const email = $('phoneEmail').value;
+  const smsLink = $('phoneSmsLink').value.trim();
+  if (!email) return toast('先选择一个有密码和 2FA 密钥的账号。', true);
+  if (smsLink && !/^https?:\/\//i.test(smsLink)) return toast('接码链接应该以 https:// 开头。', true);
+  if (!confirm(`给 ${email} 做手机验证？会登录这个账号，遇到「添加手机号」时自动接码。`)) return;
+  act('/api/phone/verify', { email, smsLink }, r => toast('已开始手机验证 · ' + r.email));
 };
 $('vaultRows').onchange = e => {
   if (!e.target.matches('.sub2Pick')) return;
